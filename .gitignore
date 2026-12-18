@@ -1,0 +1,10 @@
+node_modules/
+dist/
+.data/
+.env
+.env.*
+.preview/
+*.log
+
+# Local studio engine (large third-party runtime assets; not needed for cloud songs)
+public/ai-music/

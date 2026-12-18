@@ -1,0 +1,9 @@
+{
+  "entrypoint": "worker/index.mjs",
+  "compatibilityDate": "2026-12-18",
+  "modules": [
+    { "name": "worker/index.mjs", "type": "esm", "path": "worker/index.mjs" }
+  ],
+  "assetsDirectory": "dist",
+  "spa": true
+}
