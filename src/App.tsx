@@ -59,6 +59,7 @@ const BLANK_FORM: FormState = {
   lyrics: '',
   instrumental: false,
   seconds: 90,
+  language: 'auto',
 };
 
 function nearestLength(seconds: number, lengths: number[]): number {
@@ -266,6 +267,7 @@ export default function App() {
           lyrics: input.instrumental ? '' : input.lyrics.trim(),
           instrumental: input.instrumental,
           seconds: input.seconds,
+          language: input.language || 'auto',
           model: selectedModel,
         }),
       });
@@ -897,6 +899,7 @@ export default function App() {
       lyrics: song.lyrics || '',
       instrumental: song.instrumental,
       seconds: nearestLength(song.seconds, lengths),
+      language: 'auto',
     });
     setFormError(null);
     setView('create');

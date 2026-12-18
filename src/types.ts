@@ -65,6 +65,7 @@ export interface FormState {
   lyrics: string;
   instrumental: boolean;
   seconds: number;
+  language: string;
 }
 
 export interface SongInput extends FormState {}

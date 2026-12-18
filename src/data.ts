@@ -217,5 +217,6 @@ export function presetToForm(preset: Preset): FormState {
     lyrics: preset.lyrics,
     instrumental: false,
     seconds: preset.seconds,
+    language: 'auto',
   };
 }

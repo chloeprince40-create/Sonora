@@ -183,6 +183,7 @@ export function loadActiveRecord(): { jobId: string; input: FormState } | null {
         lyrics: typeof input.lyrics === 'string' ? input.lyrics : '',
         instrumental: Boolean(input.instrumental),
         seconds: typeof input.seconds === 'number' ? Math.min(180, Math.max(61, Math.round(input.seconds))) : 90,
+        language: typeof input.language === 'string' ? input.language : 'auto',
       },
     };
   } catch {

@@ -39,6 +39,13 @@ Songs are made on free, no-login, no-key public studios:
 Hosts that failed real generation are dropped from the list and shown as
 "Dropped" in the app. The app retries across hosts automatically.
 
+The app depends on these public endpoints staying open and unchanged. Some
+of them (such as Boppy) only answer when the request looks like it comes
+from their own web page, so the worker sends browser-like Origin, Referer
+and User-Agent headers for those. If a host changes or shuts down, it is
+dropped and the others are tried. There is no owned ACE-Step endpoint and
+no API key or payment is used.
+
 ## Limits
 
 - Maximum song length: 3:00 (180 seconds).

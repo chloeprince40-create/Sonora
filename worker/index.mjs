@@ -56,7 +56,7 @@ const HOSTS = [
     kind: 'osb',
     label: 'OpenSoundBox',
     base: 'https://opensoundbox.com',
-    timeoutMs: 190000,
+    timeoutMs: 90000,
     maxSeconds: 180,
     maxLyrics: 3000,
     vocalsOnly: true,
@@ -66,7 +66,7 @@ const HOSTS = [
     kind: 'osb',
     label: 'OpenSoundBox (RU)',
     base: 'https://opensoundbox.ru',
-    timeoutMs: 190000,
+    timeoutMs: 90000,
     maxSeconds: 180,
     maxLyrics: 3000,
     vocalsOnly: true,
@@ -76,7 +76,7 @@ const HOSTS = [
     kind: 'aisearch',
     label: 'AI Search Music',
     base: 'https://aisearch.ru',
-    timeoutMs: 190000,
+    timeoutMs: 90000,
     maxSeconds: 180,
   },
   {
@@ -179,7 +179,6 @@ const HOSTS = [
     },
   },
 ];
-// the public server, so try it before the other Spaces.
 const HF_ORDER = ['hf-kiku-v1', 'hf-kiku-15', 'ace-song-maker', 'hf-ace-v15-jam', 'hf-ace-v15-turbo', 'ace-step-demo'];
 const HOST_COOLDOWNS = new Map();
 const COOLDOWN_MS = 10 * 60 * 1000;
@@ -193,76 +192,87 @@ if (firstHfIndex >= 0) {
 }
 
 const HOST_META = {
-  boppy: { model: 'ace-step-1.5-xl-turbo', modelName: 'ACE-Step 1.5 XL Turbo', quality: 65 },
-  opensoundbox: { model: 'opensoundbox', modelName: 'OpenSoundBox', quality: 75 },
-  'opensoundbox-ru': { model: 'opensoundbox', modelName: 'OpenSoundBox', quality: 75 },
-  aisearch: { model: 'aisearch', modelName: 'AI Search Music', quality: 75 },
-  'hf-ace-v15-jam': { model: 'ace-step-1.5', modelName: 'ACE-Step 1.5', quality: 85 },
-  'hf-ace-v15-turbo': { model: 'ace-step-1.5-turbo', modelName: 'ACE-Step 1.5 Turbo', quality: 70 },
-  'ace-song-maker': { model: 'ace-step-1.5', modelName: 'ACE-Step 1.5', quality: 88 },
-  'ace-step-demo': { model: 'ace-step-1.5-turbo', modelName: 'ACE-Step 1.5 Turbo', quality: 68 },
-  'hf-kiku-15': { model: 'ace-step-1.5', modelName: 'ACE-Step 1.5', quality: 86 },
-  'hf-kiku-v1': { model: 'ace-step-1.5', modelName: 'ACE-Step 1.5', quality: 84 },
+  boppy: { model: 'ace-step-1.5-xl-turbo', modelName: 'ACE-Step 1.5 XL Turbo' },
+  opensoundbox: { model: 'opensoundbox', modelName: 'OpenSoundBox' },
+  'opensoundbox-ru': { model: 'opensoundbox', modelName: 'OpenSoundBox' },
+  aisearch: { model: 'aisearch', modelName: 'AI Search Music' },
+  'hf-ace-v15-jam': { model: 'ace-step-1.5', modelName: 'ACE-Step 1.5' },
+  'hf-ace-v15-turbo': { model: 'ace-step-1.5-turbo', modelName: 'ACE-Step 1.5 Turbo' },
+  'ace-song-maker': { model: 'ace-step-1.5', modelName: 'ACE-Step 1.5' },
+  'ace-step-demo': { model: 'ace-step-1.5-turbo', modelName: 'ACE-Step 1.5 Turbo' },
+  'hf-kiku-15': { model: 'ace-step-1.5', modelName: 'ACE-Step 1.5' },
+  'hf-kiku-v1': { model: 'ace-step-1.5', modelName: 'ACE-Step 1.5' },
 };
 for (const host of HOSTS) {
-  const meta = HOST_META[host.id] || { model: host.id, modelName: host.label, quality: 50 };
+  const meta = HOST_META[host.id] || { model: host.id, modelName: host.label };
   host.model = meta.model;
   host.modelName = meta.modelName;
-  host.quality = meta.quality;
+  host.quality = 50;
   if (!host.maxSeconds) host.maxSeconds = 120;
   if (!host.maxLyrics) host.maxLyrics = 3000;
   host.suspect = false;
 }
-const INITIALLY_SUSPECT_HOSTS = new Set([
-  'boppy',
-  'ace-step-demo',
-  'hf-kiku-15',
-  'ace-song-maker',
-  'hf-ace-v15-jam',
-  'hf-ace-v15-turbo',
-]);
-for (const host of HOSTS) {
-  if (INITIALLY_SUSPECT_HOSTS.has(host.id)) host.suspect = true;
-}
 const HOST_FAILURES = new Map();
 const DROPPED_HOSTS = new Map([
-  ['boppy', 'Failed real generation (timed out).'],
-  ['hf-ace-v15-turbo', 'Failed real generation (timed out).'],
-  ['ace-step-demo', 'Failed real generation (timed out).'],
-  ['hf-kiku-15', 'Failed real generation (timed out).'],
-  ['ace-song-maker', 'Failed real generation (timed out).'],
-  ['hf-ace-v15-jam', 'Failed real generation (timed out).'],
+  ['boppy', { reason: 'Failed real generation (timed out).', droppedAt: Date.now() }],
+  ['hf-ace-v15-turbo', { reason: 'Failed real generation (timed out).', droppedAt: Date.now() }],
+  ['ace-step-demo', { reason: 'Failed real generation (timed out).', droppedAt: Date.now() }],
+  ['hf-kiku-15', { reason: 'Failed real generation (timed out).', droppedAt: Date.now() }],
+  ['ace-song-maker', { reason: 'Failed real generation (timed out).', droppedAt: Date.now() }],
+  ['hf-ace-v15-jam', { reason: 'Failed real generation (timed out).', droppedAt: Date.now() }],
 ]);
+const PROBE_INTERVAL_MS = 15 * 60 * 1000;
+function droppedInfo(hostId) {
+  const value = DROPPED_HOSTS.get(hostId);
+  if (!value) return null;
+  return typeof value === 'string' ? { reason: value, droppedAt: 0 } : value;
+}
 function isHostDropped(hostId) {
   return DROPPED_HOSTS.has(hostId);
 }
 function dropHost(hostId, reason) {
-  DROPPED_HOSTS.set(hostId, reason || 'Failed real generation.');
+  DROPPED_HOSTS.set(hostId, { reason: reason || 'Failed real generation.', droppedAt: Date.now() });
   const host = HOSTS.find((item) => item.id === hostId);
   if (host) host.suspect = true;
 }
 function reviveHost(hostId) {
   DROPPED_HOSTS.delete(hostId);
   HOST_FAILURES.delete(hostId);
+  HOST_COOLDOWNS.delete(hostId);
   const host = HOSTS.find((item) => item.id === hostId);
   if (host) host.suspect = false;
 }
-function recordHostFailure(hostId) {
+function recordHostFailure(hostId, code) {
+  const isHard = code && !['quota', 'busy'].includes(code);
+  if (!isHard) {
+    // Quota/busy: cooldown only, never drop.
+    HOST_COOLDOWNS.set(hostId, Date.now() + COOLDOWN_MS);
+    return;
+  }
   const count = (HOST_FAILURES.get(hostId) || 0) + 1;
   HOST_FAILURES.set(hostId, count);
   const host = HOSTS.find((item) => item.id === hostId);
-  if (host && count >= 2) {
-    host.suspect = true;
-    dropHost(hostId, 'Failed real generation (2 tries).');
+  if (count >= 3) {
+    if (host) host.suspect = true;
+    dropHost(hostId, 'Failed real generation (3 tries).');
   }
 }
 function recordHostSuccess(hostId) {
   HOST_FAILURES.delete(hostId);
   reviveHost(hostId);
 }
+function hostDroppedAndNotDue(hostId) {
+  const info = droppedInfo(hostId);
+  if (!info) return false;
+  // Allow a single probe after the interval.
+  return Date.now() - (info.droppedAt || 0) < PROBE_INTERVAL_MS;
+}
 function hostBusy(host) {
   const cooldownUntil = HOST_COOLDOWNS.get(host.id);
-  return Boolean(isHostDropped(host.id) || (cooldownUntil && Date.now() < cooldownUntil) || host.suspect || (HOST_FAILURES.get(host.id) || 0) >= 2);
+  if (cooldownUntil && Date.now() < cooldownUntil) return true;
+  if (host.suspect && !isHostDropped(host.id)) return true;
+  if ((HOST_FAILURES.get(host.id) || 0) >= 3) return true;
+  return false;
 }
 // Keep HOSTS in Auto order: fast proven hosts first, then Hugging Face Spaces.
 
@@ -369,9 +379,13 @@ function hasCyrillic(text) {
 
 function voiceHint(style) {
   const lower = String(style || '').toLowerCase();
-  if (/duet|male and female|both voices/.test(lower)) return 'duet';
-  if (/female|woman|girl|she\b|her\b/.test(lower)) return 'zhen';
-  if (/male|man\b|boy|he\b|his\b/.test(lower)) return 'muzh';
+  if (/\b(duet|male and female|both voices)\b/.test(lower)) return 'duet';
+  if (/\b(female|woman|girl)\b/.test(lower)) return 'zhen';
+  if (/\b(male|man|boy)\b/.test(lower)) return 'muzh';
+  if (/\bshe\b/.test(lower)) return 'zhen';
+  if (/\bher\b/.test(lower)) return 'zhen';
+  if (/\bhe\b/.test(lower)) return 'muzh';
+  if (/\bhis\b/.test(lower)) return 'muzh';
   return 'avto';
 }
 
@@ -385,11 +399,19 @@ function voiceText(style) {
 
 function detectLanguage(lyrics, style) {
   const text = `${lyrics || ''} ${style || ''}`.toLowerCase();
-  if (/[àâçéèêëîïôûùüÿœ]/.test(text) || /\b(je|tu|nous|vous|les|des|une|est|pas|pour|dans|avec|sur|tu|elle|ils)\b/.test(text)) return 'fr';
-  if (/[áéíóúñ¿¡]/.test(text) || /\b(el|la|los|las|de|que|y|en|un|una|por|para|con|es|son)\b/.test(text)) return 'es';
-  if (/[äöüß]/.test(text) || /\b(der|die|das|und|ist|nicht|mit|ein|eine)\b/.test(text)) return 'de';
-  if (/[àèìòù]/.test(text) || /\b(il|di|che|non|per|con|sono|una)\b/.test(text)) return 'it';
-  if (/[ãõç]/.test(text)) return 'pt';
+  // Check the most specific scripts first so French (ç, é) does not win
+  // over Spanish (ñ, ¿, ¡) or Portuguese (ã, õ).
+  if (/[ñ¿¡]/.test(text)) return 'es';
+  if (/[ãõ]/.test(text)) return 'pt';
+  if (/[äöüß]/.test(text)) return 'de';
+  if (/[àâçéèêëîïôûùüÿœ]/.test(text)) return 'fr';
+  if (/[áéíóú]/.test(text) && !/[ñ¿¡]/.test(text)) return 'es';
+  if (/[àèìòù]/.test(text)) return 'it';
+  if (/[ç]/.test(text)) return 'fr';
+  if (/\b(el|la|los|las|que|por|para|con|son)\b/.test(text)) return 'es';
+  if (/\b(je|tu|nous|vous|les|des|une|pas|pour|dans|avec|elle|ils)\b/.test(text)) return 'fr';
+  if (/\b(der|die|das|und|nicht|mit|eine)\b/.test(text)) return 'de';
+  if (/\b(il|di|che|non|per|con|sono)\b/.test(text)) return 'it';
   return 'en';
 }
 
@@ -397,14 +419,14 @@ function enhanceStyle(style, instrumental, lyrics) {
   const base = String(style || '').replace(/\s+/g, ' ').trim().slice(0, 400);
   const lower = base.toLowerCase();
   const additions = [];
-  if (/synth|electro|dream|neon|wave/.test(lower)) additions.push('polished synth production, shimmering pads, gated drums, wide stereo');
-  else if (/rock|guitar|band/.test(lower)) additions.push('tight drums, electric guitar, bass, live band feel, punchy mix');
-  else if (/hip|rap|trap|drill/.test(lower)) additions.push('heavy 808 bass, crisp hi-hats, rhythmic flow, punchy mix');
-  else if (/r&b|rnb|soul/.test(lower)) additions.push('warm bass, smooth keys, groove, lush harmonies');
-  else if (/country|folk|acoustic/.test(lower)) additions.push('acoustic guitar, warm bass, natural room, gentle drums');
-  else if (/jazz|lounge/.test(lower)) additions.push('upright bass, brushed drums, piano, warm room');
-  else if (/cinematic|orchestral|film/.test(lower)) additions.push('strings, cinematic drums, wide mix, epic build');
-  else if (/lo-?fi|chill/.test(lower)) additions.push('soft drums, warm chords, tape hiss, gentle groove');
+  if (/\b(synth|electro|dream|neon|wave)\b/.test(lower)) additions.push('polished synth production, shimmering pads, gated drums, wide stereo');
+  else if (/\b(rock|guitar|band)\b/.test(lower)) additions.push('tight drums, electric guitar, bass, live band feel, punchy mix');
+  else if (/\b(hip|rap|trap|drill)\b/.test(lower)) additions.push('heavy 808 bass, crisp hi-hats, rhythmic flow, punchy mix');
+  else if (/\b(r&b|rnb|soul)\b/.test(lower)) additions.push('warm bass, smooth keys, groove, lush harmonies');
+  else if (/\b(country|folk|acoustic)\b/.test(lower)) additions.push('acoustic guitar, warm bass, natural room, gentle drums');
+  else if (/\b(jazz|lounge)\b/.test(lower)) additions.push('upright bass, brushed drums, piano, warm room');
+  else if (/\b(cinematic|orchestral|film)\b/.test(lower)) additions.push('strings, cinematic drums, wide mix, epic build');
+  else if (/\b(lo-?fi|chill)\b/.test(lower)) additions.push('soft drums, warm chords, tape hiss, gentle groove');
   else additions.push('polished studio production, balanced mix');
   if (!/\b\d{2,3}\s*bpm\b/.test(lower)) additions.push('110 bpm');
   if (!/mix|master|production/.test(lower)) additions.push('radio-ready mix');
@@ -864,7 +886,7 @@ async function aisearchSubmit(job, host, deadline) {
       caption,
       lyrics: input.instrumental ? '' : input.lyrics,
       instrumental: input.instrumental,
-      vocal_language: hasCyrillic(input.lyrics) ? 'ru' : 'en',
+      vocal_language: input.language && input.language !== 'auto' ? input.language : hasCyrillic(input.lyrics) ? 'ru' : 'en',
       duration_sec: input.seconds,
       variants: 1,
       format: 'mp3',
@@ -1230,7 +1252,7 @@ function nextEligibleHost(job) {
       job.hostIndex += 1;
       continue;
     }
-    if (isHostDropped(host.id)) {
+    if (isHostDropped(host.id) && hostDroppedAndNotDue(host.id)) {
       job.hostIndex += 1;
       continue;
     }
@@ -1344,7 +1366,7 @@ async function advanceJob(env, job) {
           console.warn(`[sonora] ${host.id}: ${hostError.code} - ${hostError.message}`);
           job.lastError = { code: hostError.code, message: hostError.message };
           if (hostError.code === 'quota' || hostError.code === 'busy') HOST_COOLDOWNS.set(host.id, Date.now() + COOLDOWN_MS);
-          recordHostFailure(host.id);
+          recordHostFailure(host.id, hostError.code);
           if (job.input.hostFilter || job.input.modelFilter) enableFallback(job);
           continue;
         }
@@ -1358,7 +1380,7 @@ async function advanceJob(env, job) {
             console.warn(`[sonora] ${host.id}: ${hostError.code} - ${hostError.message}`);
             job.lastError = { code: hostError.code, message: hostError.message };
             if (hostError.code === 'quota' || hostError.code === 'busy') HOST_COOLDOWNS.set(host.id, Date.now() + COOLDOWN_MS);
-            recordHostFailure(host.id);
+            recordHostFailure(host.id, hostError.code);
             if ((job.input.hostFilter || job.input.modelFilter) && hostError.code !== 'storage') enableFallback(job);
             if (job.status === 'failed') {
               completed = true;
@@ -1429,7 +1451,7 @@ async function advanceJob(env, job) {
         job.lastError = { code: hostError.code, message: hostError.message };
         if (host && (hostError.code === 'quota' || hostError.code === 'busy')) HOST_COOLDOWNS.set(host.id, Date.now() + COOLDOWN_MS);
         if (host) {
-          recordHostFailure(host.id);
+          recordHostFailure(host.id, hostError.code);
           if (job.input.hostFilter || job.input.modelFilter) enableFallback(job);
         }
         continue;
@@ -1438,6 +1460,7 @@ async function advanceJob(env, job) {
       if (value.outcome === 'skip') continue;
       if (value.outcome === 'timeout') {
         job.lastError = { code: 'timeout', message: 'The free cloud studio ran out of time.' };
+        recordHostFailure(st.hostId, 'timeout');
         continue;
       }
       const host = value.host;
@@ -1451,7 +1474,7 @@ async function advanceJob(env, job) {
           console.warn(`[sonora] ${host.id}: ${hostError.code} - ${hostError.message}`);
           job.lastError = { code: hostError.code, message: hostError.message };
           if (hostError.code === 'quota' || hostError.code === 'busy') HOST_COOLDOWNS.set(host.id, Date.now() + COOLDOWN_MS);
-          recordHostFailure(host.id);
+          recordHostFailure(host.id, hostError.code);
           if ((job.input.hostFilter || job.input.modelFilter) && hostError.code !== 'storage') enableFallback(job);
           if (job.status === 'failed') {
             completed = true;
@@ -1530,7 +1553,8 @@ async function handleGenerate(request, env) {
   const lyrics = String(source.lyrics ?? '').replace(/\r\n/g, '\n').trim().slice(0, 3000);
   const seconds = clampSeconds(source.seconds);
   const prompt = enhanceStyle(style, instrumental, lyrics);
-  const language = detectLanguage(lyrics, style);
+  const requestedLanguage = String(source.language ?? source.vocal_language ?? 'auto').trim().toLowerCase();
+  const language = requestedLanguage && requestedLanguage !== 'auto' ? requestedLanguage : detectLanguage(lyrics, style);
 
   const requestedModel = String(source.model ?? 'auto').trim();
   let modelFilter = null;
@@ -1583,10 +1607,16 @@ async function handleGenerate(request, env) {
   return json(publicJob(job), 202);
 }
 
+const JOB_LOCKS = new Set();
+
 async function handleJob(env, id) {
   const job = await loadJob(env, id);
   if (!job) return json({ error: 'This cloud song is no longer in the studio.' }, 404);
   if (job.status === 'processing') {
+    if (JOB_LOCKS.has(id)) {
+      return json(publicJob(job));
+    }
+    JOB_LOCKS.add(id);
     let changed = false;
     try {
       changed = await advanceJob(env, job);
@@ -1599,6 +1629,7 @@ async function handleJob(env, id) {
     }
     if (changed) await saveJob(env, job);
   }
+  JOB_LOCKS.delete(id);
   return json(publicJob(job));
 }
 
@@ -1731,8 +1762,9 @@ export default {
       ];
       const dropped = [
         { name: 'YuE 2', reason: 'CC BY-NC 4.0 (non-commercial).' },
-        ...Array.from(DROPPED_HOSTS.entries()).map(([id, reason]) => {
+        ...Array.from(DROPPED_HOSTS.entries()).map(([id, value]) => {
           const host = HOSTS.find((item) => item.id === id);
+          const reason = typeof value === 'string' ? value : value?.reason || 'Failed real generation.';
           return { name: host?.label || id, reason };
         }),
       ];

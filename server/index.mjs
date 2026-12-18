@@ -10,10 +10,7 @@ const ROOT = path.join(__dirname, '..');
 const IS_PROD = process.env.NODE_ENV === 'production';
 const PORT = Number(process.env.PORT) || 3000;
 
-const PREVIEW_HOSTS = (
-  process.env.SONORA_PREVIEW_HOSTS ||
-  'pv-a7ac2ed53836-a37l-6552c0f4-772f-4f2d-b2da-1c77afe49960.freebuff.site'
-)
+const PREVIEW_HOSTS = (process.env.SONORA_PREVIEW_HOSTS || '')
   .split(',')
   .map((host) => host.trim())
   .filter(Boolean);
@@ -22,8 +19,7 @@ const PREVIEW_HOSTS = (
 /*  Song rules (enforced in app logic, not only in the interface)     */
 /* ------------------------------------------------------------------ */
 
-// Every song must be longer than one minute. The local studio runs 1:30 or
-// 2:00, so those are the only lengths the app offers.
+// Every song must be longer than one minute. Songs run from 1:30 to 3:00.
 const LENGTHS = [90, 180];
 const MIN_SECONDS = 90;
 const MAX_SECONDS = 180;
@@ -78,13 +74,17 @@ const CLOUD_HOSTS = [
     vocalsOnly: true,
     build(input) {
       const lower = `${input.style}`.toLowerCase();
-      const voice = /duet|male and female|both voices/.test(lower)
+      const voice = /\b(duet|male and female|both voices)\b/.test(lower)
         ? 'duet'
-        : /female|woman|girl|she\b|her\b/.test(lower)
+        : /\b(female|woman|girl)\b/.test(lower)
           ? 'zhen'
-          : /male|man\b|boy|he\b|his\b/.test(lower)
+          : /\b(male|man|boy)\b/.test(lower)
             ? 'muzh'
-            : 'avto';
+            : /\bshe\b|\bher\b/.test(lower)
+              ? 'zhen'
+              : /\bhe\b|\bhis\b/.test(lower)
+                ? 'muzh'
+                : 'avto';
       return {
         lyrics: input.lyrics,
         zhanr: 'svoj',
@@ -215,7 +215,7 @@ function extractBpm(style) {
 function clampSeconds(value) {
   const raw = Number(value);
   if (!Number.isFinite(raw)) return MIN_SECONDS;
-  return raw >= 105 ? MAX_SECONDS : MIN_SECONDS;
+  return Math.min(MAX_SECONDS, Math.max(MIN_SECONDS, Math.round(raw)));
 }
 
 function createJobRecord(input) {
