@@ -56,7 +56,7 @@ const HOSTS = [
     kind: 'osb',
     label: 'OpenSoundBox',
     base: 'https://opensoundbox.com',
-    timeoutMs: 90000,
+    timeoutMs: 120000,
     maxSeconds: 180,
     maxLyrics: 3000,
     vocalsOnly: true,
@@ -66,7 +66,7 @@ const HOSTS = [
     kind: 'osb',
     label: 'OpenSoundBox (RU)',
     base: 'https://opensoundbox.ru',
-    timeoutMs: 90000,
+    timeoutMs: 120000,
     maxSeconds: 180,
     maxLyrics: 3000,
     vocalsOnly: true,
@@ -76,7 +76,7 @@ const HOSTS = [
     kind: 'aisearch',
     label: 'AI Search Music',
     base: 'https://aisearch.ru',
-    timeoutMs: 150000,
+    timeoutMs: 180000,
     maxSeconds: 180,
   },
   {
@@ -184,6 +184,10 @@ const HF_ORDER = ['hf-kiku-v1', 'hf-kiku-15', 'ace-song-maker', 'hf-ace-v15-jam'
 const HOST_COOLDOWNS = new Map();
 const COOLDOWN_MS = 10 * 60 * 1000;
 const MANUAL_HOST_MAX_ATTEMPTS = 2;
+function manualHostMaxAttempts(host) {
+  // Slow hosts get one attempt to leave room for fallback; fast hosts get two.
+  return host && host.timeoutMs > 150000 ? 1 : MANUAL_HOST_MAX_ATTEMPTS;
+}
 
 const firstHfIndex = HOSTS.findIndex((host) => host.kind === 'hf');
 if (firstHfIndex >= 0) {
@@ -1257,7 +1261,7 @@ function nextEligibleHost(job) {
       continue;
     }
     // Manual picks retry a host a limited number of times before moving on.
-    if ((job.input.hostFilter || job.input.modelFilter) && job.triedHosts && (job.triedHosts[host.id] || 0) >= MANUAL_HOST_MAX_ATTEMPTS) {
+    if ((job.input.hostFilter || job.input.modelFilter) && job.triedHosts && (job.triedHosts[host.id] || 0) >= manualHostMaxAttempts(host)) {
       job.hostIndex += 1;
       continue;
     }
@@ -1340,12 +1344,10 @@ async function advanceJob(env, job) {
     if (states.length === 0) {
       // Start one host at a time. A second host starts only if the first
       // shows no progress after about 25 seconds (see polling branch).
+      // Manual picks: always scan from the first host so mirrors and retries
+      // are considered before we give up on the chosen model.
+      if (job.input.hostFilter || job.input.modelFilter) job.hostIndex = 0;
       let hosts = takeEligibleHosts(job, 1);
-      // Manual picks: retry the chosen model's hosts once before falling back.
-      if (hosts.length === 0 && (job.input.hostFilter || job.input.modelFilter) && job.hostIndex >= HOSTS.length) {
-        job.hostIndex = 0;
-        hosts = takeEligibleHosts(job, 1);
-      }
       if (hosts.length === 0 && (job.input.hostFilter || job.input.modelFilter)) {
         enableFallback(job);
         hosts = takeEligibleHosts(job, 1);
@@ -1494,7 +1496,14 @@ async function advanceJob(env, job) {
           job.lastError = { code: hostError.code, message: hostError.message };
           if (hostError.code === 'quota' || hostError.code === 'busy') HOST_COOLDOWNS.set(host.id, Date.now() + COOLDOWN_MS); if (hostError.code === 'quota' || hostError.code === 'busy') job.busySeen = true;
           recordHostFailure(host.id, hostError.code);
-          if ((job.input.hostFilter || job.input.modelFilter) && hostError.code !== 'storage') enableFallback(job);
+          if (job.triedHosts && hostError.code !== 'storage') job.triedHosts[host.id] = (job.triedHosts[host.id] || 0) + 1;
+          if ((job.input.hostFilter || job.input.modelFilter) && hostError.code !== 'storage') {
+            const savedIndex = job.hostIndex;
+            job.hostIndex = 0;
+            const next = nextEligibleHost(job);
+            job.hostIndex = savedIndex;
+            if (!next) enableFallback(job);
+          }
           if (job.status === 'failed') {
             completed = true;
             remainingStates.length = 0;
@@ -1571,7 +1580,14 @@ async function advanceJob(env, job) {
     setHostStates(job, remainingStates);
     changed = true;
     if (remainingStates.length === 0) {
-      if (job.input.hostFilter || job.input.modelFilter) enableFallback(job);
+      // Fall back to Auto only when no host/retry remains for the manual pick.
+      if (job.input.hostFilter || job.input.modelFilter) {
+        const savedIndex = job.hostIndex;
+        job.hostIndex = 0;
+        const next = nextEligibleHost(job);
+        job.hostIndex = savedIndex;
+        if (!next) enableFallback(job);
+      }
       if (Date.now() - invocationStart > 22000) break;
       continue;
     }
