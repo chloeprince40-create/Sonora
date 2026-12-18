@@ -14,7 +14,7 @@ const MIN_SONG_SECONDS = 61;
 const GENERATION_LIMIT_MS = 5 * 60 * 1000;
 // Leave a 60-second buffer for the audio download and the reply, so a cloud
 // song can never run past the five-minute promise.
-const CLOUD_BUDGET_MS = 240 * 1000;
+const CLOUD_BUDGET_MS = 270 * 1000;
 const EXPECTED_MS = 45000;
 const RATE_WINDOW_MS = 5 * 60 * 1000;
 const RATE_MAX = 40;
@@ -56,7 +56,7 @@ const HOSTS = [
     kind: 'osb',
     label: 'OpenSoundBox',
     base: 'https://opensoundbox.com',
-    timeoutMs: 90000,
+    timeoutMs: 60000,
     maxSeconds: 180,
     maxLyrics: 3000,
     vocalsOnly: true,
@@ -66,7 +66,7 @@ const HOSTS = [
     kind: 'osb',
     label: 'OpenSoundBox (RU)',
     base: 'https://opensoundbox.ru',
-    timeoutMs: 90000,
+    timeoutMs: 60000,
     maxSeconds: 180,
     maxLyrics: 3000,
     vocalsOnly: true,
@@ -76,7 +76,7 @@ const HOSTS = [
     kind: 'aisearch',
     label: 'AI Search Music',
     base: 'https://aisearch.ru',
-    timeoutMs: 90000,
+    timeoutMs: 60000,
     maxSeconds: 180,
   },
   {
@@ -161,7 +161,7 @@ const HOSTS = [
     label: 'Kiku ACE-Step 1.5 (Hugging Face)',
     base: 'https://reubencf-kiku-ace-step-15.hf.space',
     call: '/gradio_api/call/song',
-    timeoutMs: 60000,
+    timeoutMs: 45000,
     build(input) {
       return [input.prompt.slice(0, 600), input.instrumental ? '' : input.lyrics, input.seconds, -1, ''];
     },
@@ -172,7 +172,7 @@ const HOSTS = [
     label: 'Kiku ACE-Step (Hugging Face)',
     base: 'https://reubencf-kiku-ace-step.hf.space',
     call: '/gradio_api/call/generate',
-    timeoutMs: 60000,
+    timeoutMs: 45000,
     build(input) {
       const prompt = `${input.instrumental ? 'instrumental, no vocals, ' : 'clear expressive lead vocal, '}${input.prompt}, polished studio mix`.slice(0, 600);
       return [prompt, input.instrumental ? '' : input.lyrics, input.seconds, 30, 7, -1];
@@ -252,9 +252,9 @@ function recordHostFailure(hostId, code) {
   const count = (HOST_FAILURES.get(hostId) || 0) + 1;
   HOST_FAILURES.set(hostId, count);
   const host = HOSTS.find((item) => item.id === hostId);
-  if (count >= 3) {
+  if (count >= 5) {
     if (host) host.suspect = true;
-    dropHost(hostId, 'Failed real generation (3 tries).');
+    dropHost(hostId, 'Failed real generation (5 tries).');
   }
 }
 function recordHostSuccess(hostId) {
@@ -1166,7 +1166,7 @@ function failJob(job, message, code = 'cloud_error') {
 }
 
 function failFromLastError(job) {
-  const code = job.lastError?.code || 'timeout';
+  const code = job.busySeen === true ? 'busy' : (job.lastError?.code || 'timeout');
   const base =
     code === 'quota' || code === 'busy'
       ? 'All free studios are busy right now. Try again in a minute, or pick another model.'
@@ -1367,7 +1367,7 @@ async function advanceJob(env, job) {
           const hostError = asHostError(sub.reason);
           console.warn(`[sonora] ${host.id}: ${hostError.code} - ${hostError.message}`);
           job.lastError = { code: hostError.code, message: hostError.message };
-          if (hostError.code === 'quota' || hostError.code === 'busy') HOST_COOLDOWNS.set(host.id, Date.now() + COOLDOWN_MS);
+          if (hostError.code === 'quota' || hostError.code === 'busy') HOST_COOLDOWNS.set(host.id, Date.now() + COOLDOWN_MS); if (hostError.code === 'quota' || hostError.code === 'busy') job.busySeen = true;
           recordHostFailure(host.id, hostError.code);
           if (job.input.hostFilter || job.input.modelFilter) enableFallback(job);
           continue;
@@ -1381,7 +1381,7 @@ async function advanceJob(env, job) {
             const hostError = asHostError(error);
             console.warn(`[sonora] ${host.id}: ${hostError.code} - ${hostError.message}`);
             job.lastError = { code: hostError.code, message: hostError.message };
-            if (hostError.code === 'quota' || hostError.code === 'busy') HOST_COOLDOWNS.set(host.id, Date.now() + COOLDOWN_MS);
+            if (hostError.code === 'quota' || hostError.code === 'busy') HOST_COOLDOWNS.set(host.id, Date.now() + COOLDOWN_MS); if (hostError.code === 'quota' || hostError.code === 'busy') job.busySeen = true;
             recordHostFailure(host.id, hostError.code);
             if ((job.input.hostFilter || job.input.modelFilter) && hostError.code !== 'storage') enableFallback(job);
             if (job.status === 'failed') {
@@ -1451,7 +1451,7 @@ async function advanceJob(env, job) {
         const hostError = asHostError(pr.reason);
         console.warn(`[sonora] ${st.hostId}: ${hostError.code} - ${hostError.message}`);
         job.lastError = { code: hostError.code, message: hostError.message };
-        if (host && (hostError.code === 'quota' || hostError.code === 'busy')) HOST_COOLDOWNS.set(host.id, Date.now() + COOLDOWN_MS);
+        if (host && (hostError.code === 'quota' || hostError.code === 'busy')) HOST_COOLDOWNS.set(host.id, Date.now() + COOLDOWN_MS); if (hostError.code === 'quota' || hostError.code === 'busy') job.busySeen = true;
         if (host) {
           recordHostFailure(host.id, hostError.code);
           if (job.input.hostFilter || job.input.modelFilter) enableFallback(job);
@@ -1475,7 +1475,7 @@ async function advanceJob(env, job) {
           const hostError = asHostError(error);
           console.warn(`[sonora] ${host.id}: ${hostError.code} - ${hostError.message}`);
           job.lastError = { code: hostError.code, message: hostError.message };
-          if (hostError.code === 'quota' || hostError.code === 'busy') HOST_COOLDOWNS.set(host.id, Date.now() + COOLDOWN_MS);
+          if (hostError.code === 'quota' || hostError.code === 'busy') HOST_COOLDOWNS.set(host.id, Date.now() + COOLDOWN_MS); if (hostError.code === 'quota' || hostError.code === 'busy') job.busySeen = true;
           recordHostFailure(host.id, hostError.code);
           if ((job.input.hostFilter || job.input.modelFilter) && hostError.code !== 'storage') enableFallback(job);
           if (job.status === 'failed') {
@@ -1503,7 +1503,7 @@ async function advanceJob(env, job) {
     // about 25 seconds. This avoids doubling free quota on every song.
     if (!completed && remainingStates.length === 1 && !(job.input.modelFilter || job.input.hostFilter) && job.status === 'processing') {
       const firstState = remainingStates[0];
-      if (Date.now() - (firstState.startedAt || 0) > 25000) {
+      if (Date.now() - (firstState.startedAt || 0) > 12000) {
         const extraHost = nextEligibleHost(job);
         if (extraHost) {
           job.hostIndex += 1;
@@ -1522,7 +1522,7 @@ async function advanceJob(env, job) {
               } catch (error) {
                 const hostError = asHostError(error);
                 job.lastError = { code: hostError.code, message: hostError.message };
-                if (hostError.code === 'quota' || hostError.code === 'busy') HOST_COOLDOWNS.set(extraHost.id, Date.now() + COOLDOWN_MS);
+                if (hostError.code === 'quota' || hostError.code === 'busy') HOST_COOLDOWNS.set(extraHost.id, Date.now() + COOLDOWN_MS); if (hostError.code === 'quota' || hostError.code === 'busy') job.busySeen = true;
                 recordHostFailure(extraHost.id, hostError.code);
                 if (job.status === 'failed') {
                   completed = true;
@@ -1540,7 +1540,7 @@ async function advanceJob(env, job) {
           } catch (error) {
             const hostError = asHostError(error);
             job.lastError = { code: hostError.code, message: hostError.message };
-            if (hostError.code === 'quota' || hostError.code === 'busy') HOST_COOLDOWNS.set(extraHost.id, Date.now() + COOLDOWN_MS);
+            if (hostError.code === 'quota' || hostError.code === 'busy') HOST_COOLDOWNS.set(extraHost.id, Date.now() + COOLDOWN_MS); if (hostError.code === 'quota' || hostError.code === 'busy') job.busySeen = true;
             recordHostFailure(extraHost.id, hostError.code);
           }
         }
@@ -1643,6 +1643,7 @@ async function handleGenerate(request, env) {
     hostState: null,
     hostStates: [],
     lastError: null,
+    busySeen: false,
     song: null,
     error: null,
     errorCode: null,
@@ -1664,6 +1665,7 @@ const JOB_LOCKS = new Set();
 async function handleJob(env, id) {
   const job = await loadJob(env, id);
   if (!job) return json({ error: 'This cloud song is no longer in the studio.' }, 404);
+  if (job.busySeen === undefined) job.busySeen = false;
   if (job.status === 'processing') {
     if (JOB_LOCKS.has(id)) {
       return json(publicJob(job));
