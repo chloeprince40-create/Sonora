@@ -56,7 +56,7 @@ const HOSTS = [
     kind: 'osb',
     label: 'OpenSoundBox',
     base: 'https://opensoundbox.com',
-    timeoutMs: 60000,
+    timeoutMs: 90000,
     maxSeconds: 180,
     maxLyrics: 3000,
     vocalsOnly: true,
@@ -66,7 +66,7 @@ const HOSTS = [
     kind: 'osb',
     label: 'OpenSoundBox (RU)',
     base: 'https://opensoundbox.ru',
-    timeoutMs: 60000,
+    timeoutMs: 90000,
     maxSeconds: 180,
     maxLyrics: 3000,
     vocalsOnly: true,
@@ -76,7 +76,7 @@ const HOSTS = [
     kind: 'aisearch',
     label: 'AI Search Music',
     base: 'https://aisearch.ru',
-    timeoutMs: 60000,
+    timeoutMs: 150000,
     maxSeconds: 180,
   },
   {
@@ -172,7 +172,8 @@ const HOSTS = [
     label: 'Kiku ACE-Step (Hugging Face)',
     base: 'https://reubencf-kiku-ace-step.hf.space',
     call: '/gradio_api/call/generate',
-    timeoutMs: 45000,
+    timeoutMs: 180000,
+    maxSeconds: 180,
     build(input) {
       const prompt = `${input.instrumental ? 'instrumental, no vocals, ' : 'clear expressive lead vocal, '}${input.prompt}, polished studio mix`.slice(0, 600);
       return [prompt, input.instrumental ? '' : input.lyrics, input.seconds, 30, 7, -1];
@@ -182,6 +183,7 @@ const HOSTS = [
 const HF_ORDER = ['hf-kiku-v1', 'hf-kiku-15', 'ace-song-maker', 'hf-ace-v15-jam', 'hf-ace-v15-turbo', 'ace-step-demo'];
 const HOST_COOLDOWNS = new Map();
 const COOLDOWN_MS = 10 * 60 * 1000;
+const MANUAL_HOST_MAX_ATTEMPTS = 2;
 
 const firstHfIndex = HOSTS.findIndex((host) => host.kind === 'hf');
 if (firstHfIndex >= 0) {
@@ -1006,7 +1008,7 @@ async function hfRun(job, host, deadline) {
   const controller = new AbortController();
   // Keep one public poll under the platform's request time limit. If a Space
   // is still busy after 20 seconds, the next host gets its turn.
-  const timer = setTimeout(() => controller.abort(), Math.max(1000, Math.min(10000, remaining())));
+  const timer = setTimeout(() => controller.abort(), Math.max(1000, Math.min(30000, remaining())));
   try {
     const stream = await fetch(`${host.base}${host.call}/${encodeURIComponent(eventId)}`, {
       headers: { Accept: 'text/event-stream', 'User-Agent': BROWSER_UA },
@@ -1254,6 +1256,11 @@ function nextEligibleHost(job) {
       job.hostIndex += 1;
       continue;
     }
+    // Manual picks retry a host a limited number of times before moving on.
+    if ((job.input.hostFilter || job.input.modelFilter) && job.triedHosts && (job.triedHosts[host.id] || 0) >= MANUAL_HOST_MAX_ATTEMPTS) {
+      job.hostIndex += 1;
+      continue;
+    }
     if (isHostDropped(host.id) && hostDroppedAndNotDue(host.id)) {
       job.hostIndex += 1;
       continue;
@@ -1333,7 +1340,16 @@ async function advanceJob(env, job) {
     if (states.length === 0) {
       // Start one host at a time. A second host starts only if the first
       // shows no progress after about 25 seconds (see polling branch).
-      const hosts = takeEligibleHosts(job, 1);
+      let hosts = takeEligibleHosts(job, 1);
+      // Manual picks: retry the chosen model's hosts once before falling back.
+      if (hosts.length === 0 && (job.input.hostFilter || job.input.modelFilter) && job.hostIndex >= HOSTS.length) {
+        job.hostIndex = 0;
+        hosts = takeEligibleHosts(job, 1);
+      }
+      if (hosts.length === 0 && (job.input.hostFilter || job.input.modelFilter)) {
+        enableFallback(job);
+        hosts = takeEligibleHosts(job, 1);
+      }
       if (hosts.length === 0) {
         if (job.input.hostFilter || job.input.modelFilter) {
           enableFallback(job);
@@ -1369,7 +1385,7 @@ async function advanceJob(env, job) {
           job.lastError = { code: hostError.code, message: hostError.message };
           if (hostError.code === 'quota' || hostError.code === 'busy') HOST_COOLDOWNS.set(host.id, Date.now() + COOLDOWN_MS); if (hostError.code === 'quota' || hostError.code === 'busy') job.busySeen = true;
           recordHostFailure(host.id, hostError.code);
-          if (job.input.hostFilter || job.input.modelFilter) enableFallback(job);
+          if (job.triedHosts) job.triedHosts[host.id] = (job.triedHosts[host.id] || 0) + 1;
           continue;
         }
         const { result, startedAt: sa } = sub.value;
@@ -1383,7 +1399,7 @@ async function advanceJob(env, job) {
             job.lastError = { code: hostError.code, message: hostError.message };
             if (hostError.code === 'quota' || hostError.code === 'busy') HOST_COOLDOWNS.set(host.id, Date.now() + COOLDOWN_MS); if (hostError.code === 'quota' || hostError.code === 'busy') job.busySeen = true;
             recordHostFailure(host.id, hostError.code);
-            if ((job.input.hostFilter || job.input.modelFilter) && hostError.code !== 'storage') enableFallback(job);
+            if (hostError.code !== 'storage' && job.triedHosts) job.triedHosts[host.id] = (job.triedHosts[host.id] || 0) + 1;
             if (job.status === 'failed') {
               completed = true;
               newStates.length = 0;
@@ -1454,7 +1470,7 @@ async function advanceJob(env, job) {
         if (host && (hostError.code === 'quota' || hostError.code === 'busy')) HOST_COOLDOWNS.set(host.id, Date.now() + COOLDOWN_MS); if (hostError.code === 'quota' || hostError.code === 'busy') job.busySeen = true;
         if (host) {
           recordHostFailure(host.id, hostError.code);
-          if (job.input.hostFilter || job.input.modelFilter) enableFallback(job);
+          if (job.triedHosts) job.triedHosts[host.id] = (job.triedHosts[host.id] || 0) + 1;
         }
         continue;
       }
@@ -1463,6 +1479,7 @@ async function advanceJob(env, job) {
       if (value.outcome === 'timeout') {
         job.lastError = { code: 'timeout', message: 'The free cloud studio ran out of time.' };
         recordHostFailure(st.hostId, 'timeout');
+        if (job.triedHosts) job.triedHosts[st.hostId] = (job.triedHosts[st.hostId] || 0) + 1;
         continue;
       }
       const host = value.host;
@@ -1644,6 +1661,7 @@ async function handleGenerate(request, env) {
     hostStates: [],
     lastError: null,
     busySeen: false,
+    triedHosts: {},
     song: null,
     error: null,
     errorCode: null,
@@ -1666,6 +1684,7 @@ async function handleJob(env, id) {
   const job = await loadJob(env, id);
   if (!job) return json({ error: 'This cloud song is no longer in the studio.' }, 404);
   if (job.busySeen === undefined) job.busySeen = false;
+  if (!job.triedHosts) job.triedHosts = {};
   if (job.status === 'processing') {
     if (JOB_LOCKS.has(id)) {
       return json(publicJob(job));
@@ -1801,6 +1820,7 @@ export default {
       const groups = new Map();
       for (const host of HOSTS) {
         if (isHostDropped(host.id)) continue;
+        if ((host.maxSeconds || 0) < MAX_SECONDS) continue;
         if (!groups.has(host.model)) {
           groups.set(host.model, {
             key: host.model,
