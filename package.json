@@ -4,10 +4,10 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "node --env-file-if-exists=.env server/index.mjs",
+    "dev": "vite",
     "build": "vite build",
     "typecheck": "tsc --noEmit",
-    "start": "NODE_ENV=production node --env-file-if-exists=.env server/index.mjs"
+    "start": "vite preview"
   },
   "dependencies": {
     "ai-music-js": "^0.5.0",

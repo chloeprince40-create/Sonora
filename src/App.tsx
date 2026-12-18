@@ -45,7 +45,7 @@ import {
 type View = 'create' | 'library';
 
 const DEFAULT_CONFIG: Config = {
-  lengths: [90, 120],
+  lengths: [90, 180],
   minSeconds: 90,
   maxSeconds: 180,
   minSongSeconds: 61,
@@ -1211,6 +1211,7 @@ export default function App() {
               <>
                 <p className="copyright-note">
                   Downloaded songs are AI-generated and free to use for personal and commercial projects. No royalties, no credit needed.
+                  Download a song to keep it; saved songs may be removed after about 30 days.
                 </p>
                 <div className="tile-grid">
                 {songs.map((song) => (

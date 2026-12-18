@@ -214,12 +214,12 @@ for (const host of HOSTS) {
 }
 const HOST_FAILURES = new Map();
 const DROPPED_HOSTS = new Map([
-  ['boppy', { reason: 'Failed real generation (timed out).', droppedAt: Date.now() }],
-  ['hf-ace-v15-turbo', { reason: 'Failed real generation (timed out).', droppedAt: Date.now() }],
-  ['ace-step-demo', { reason: 'Failed real generation (timed out).', droppedAt: Date.now() }],
-  ['hf-kiku-15', { reason: 'Failed real generation (timed out).', droppedAt: Date.now() }],
-  ['ace-song-maker', { reason: 'Failed real generation (timed out).', droppedAt: Date.now() }],
-  ['hf-ace-v15-jam', { reason: 'Failed real generation (timed out).', droppedAt: Date.now() }],
+  ['boppy', { reason: 'Failed real generation (timed out).', droppedAt: 0 }],
+  ['hf-ace-v15-turbo', { reason: 'Failed real generation (timed out).', droppedAt: 0 }],
+  ['ace-step-demo', { reason: 'Failed real generation (timed out).', droppedAt: 0 }],
+  ['hf-kiku-15', { reason: 'Failed real generation (timed out).', droppedAt: 0 }],
+  ['ace-song-maker', { reason: 'Failed real generation (timed out).', droppedAt: 0 }],
+  ['hf-ace-v15-jam', { reason: 'Failed real generation (timed out).', droppedAt: 0 }],
 ]);
 const PROBE_INTERVAL_MS = 15 * 60 * 1000;
 function droppedInfo(hostId) {
@@ -405,10 +405,12 @@ function detectLanguage(lyrics, style) {
   if (/[ãõ]/.test(text)) return 'pt';
   if (/[äöüß]/.test(text)) return 'de';
   if (/[àâçéèêëîïôûùüÿœ]/.test(text)) return 'fr';
-  if (/[áéíóú]/.test(text) && !/[ñ¿¡]/.test(text)) return 'es';
+  if (/[áéíóú]/.test(text) && !/[ñ¿¡]/.test(text) && !/[ãõ]/.test(text)) return 'es';
   if (/[àèìòù]/.test(text)) return 'it';
-  if (/[ç]/.test(text)) return 'fr';
-  if (/\b(el|la|los|las|que|por|para|con|son)\b/.test(text)) return 'es';
+  if (/[ç]/.test(text) && /[ãõ]/.test(text)) return 'pt';
+  // Word-based fallbacks: Portuguese before Spanish.
+  if (/\b(não|você|voces|está|estao|são|também|ação|coração|obrigado|obrigada|olá)\b/.test(text)) return 'pt';
+  if (/\b(el|la|los|las|que|por|para|con|son|una|un|del|al)\b/.test(text)) return 'es';
   if (/\b(je|tu|nous|vous|les|des|une|pas|pour|dans|avec|elle|ils)\b/.test(text)) return 'fr';
   if (/\b(der|die|das|und|nicht|mit|eine)\b/.test(text)) return 'de';
   if (/\b(il|di|che|non|per|con|sono)\b/.test(text)) return 'it';
@@ -1329,9 +1331,9 @@ async function advanceJob(env, job) {
     const states = getHostStates(job);
 
     if (states.length === 0) {
-      const hedge = !(job.input.modelFilter || job.input.hostFilter);
-      const count = hedge ? 2 : 1;
-      const hosts = takeEligibleHosts(job, count);
+      // Start one host at a time. A second host starts only if the first
+      // shows no progress after about 25 seconds (see polling branch).
+      const hosts = takeEligibleHosts(job, 1);
       if (hosts.length === 0) {
         if (job.input.hostFilter || job.input.modelFilter) {
           enableFallback(job);
@@ -1497,6 +1499,53 @@ async function advanceJob(env, job) {
         remainingStates.push(st);
       }
     }
+    // Start a second host only if the first has shown no progress after
+    // about 25 seconds. This avoids doubling free quota on every song.
+    if (!completed && remainingStates.length === 1 && !(job.input.modelFilter || job.input.hostFilter) && job.status === 'processing') {
+      const firstState = remainingStates[0];
+      if (Date.now() - (firstState.startedAt || 0) > 25000) {
+        const extraHost = nextEligibleHost(job);
+        if (extraHost) {
+          job.hostIndex += 1;
+          const startedAt = Date.now();
+          const hostDeadline = Math.min(job.cloudDeadlineAt, startedAt + (extraHost.timeoutMs || 30000));
+          try {
+            let result;
+            if (extraHost.kind === 'boppy') result = { state: await boppySubmit(job, extraHost, hostDeadline) };
+            else if (extraHost.kind === 'osb') result = { state: await osbSubmit(job, extraHost, hostDeadline) };
+            else if (extraHost.kind === 'aisearch') result = { state: await aisearchSubmit(job, extraHost, hostDeadline) };
+            else result = await hfRun(job, extraHost, hostDeadline);
+            if (result.done) {
+              job.hostUsed = extraHost.id;
+              try {
+                await completeJob(env, job, result);
+              } catch (error) {
+                const hostError = asHostError(error);
+                job.lastError = { code: hostError.code, message: hostError.message };
+                if (hostError.code === 'quota' || hostError.code === 'busy') HOST_COOLDOWNS.set(extraHost.id, Date.now() + COOLDOWN_MS);
+                recordHostFailure(extraHost.id, hostError.code);
+                if (job.status === 'failed') {
+                  completed = true;
+                  remainingStates.length = 0;
+                }
+              }
+              if (!completed && job.status === 'succeeded') {
+                recordHostSuccess(extraHost.id);
+                completed = true;
+                remainingStates.length = 0;
+              }
+            } else if (result.state) {
+              remainingStates.push({ ...result.state, hostId: extraHost.id, startedAt, timeoutMs: extraHost.timeoutMs });
+            }
+          } catch (error) {
+            const hostError = asHostError(error);
+            job.lastError = { code: hostError.code, message: hostError.message };
+            if (hostError.code === 'quota' || hostError.code === 'busy') HOST_COOLDOWNS.set(extraHost.id, Date.now() + COOLDOWN_MS);
+            recordHostFailure(extraHost.id, hostError.code);
+          }
+        }
+      }
+    }
     if (completed) {
       setHostStates(job, []);
       changed = true;
@@ -1600,8 +1649,11 @@ async function handleGenerate(request, env) {
     input: { style, prompt, language, title, instrumental, lyrics, seconds, modelFilter, hostFilter, requestedLabel },
   };
   // Diagnostics: start the rotation at a named host (for example a Hugging
-  // Face Space). It never skips earlier hosts, so it cannot raise any limit.
-  const debugIndex = HOSTS.findIndex((host) => host.id === source.debugHost);
+  // Face Space). Only honored when the admin secret header is present.
+  let debugIndex = -1;
+  if (source.debugHost && env?.SONORA_ADMIN_SECRET && request.headers.get('X-Sonora-Admin') === env.SONORA_ADMIN_SECRET) {
+    debugIndex = HOSTS.findIndex((host) => host.id === source.debugHost);
+  }
   if (debugIndex > 0) job.hostIndex = debugIndex;
   await saveJob(env, job);
   return json(publicJob(job), 202);
@@ -1626,10 +1678,12 @@ async function handleJob(env, id) {
       setHostStates(job, []);
       job.hostIndex += 1;
       changed = true;
+    } finally {
+      // Always release the lock, even if saveJob throws.
+      JOB_LOCKS.delete(id);
     }
     if (changed) await saveJob(env, job);
   }
-  JOB_LOCKS.delete(id);
   return json(publicJob(job));
 }
 
@@ -1780,11 +1834,15 @@ export default {
         cloudEnabled: true,
       });
     }
+    const adminSecret = env?.SONORA_ADMIN_SECRET;
+    const isAdmin = !!adminSecret && request.headers.get('X-Sonora-Admin') === adminSecret;
     if (path === '/api/diag' && request.method === 'GET') {
+      if (!isAdmin) return json({ error: 'Not found.' }, 404);
       return handleDiag(env);
     }
     const retestMatch = /^\/api\/retest(?:\/([^/]+))?$/.exec(path);
-    if (retestMatch && (request.method === 'GET' || request.method === 'POST')) {
+    if (retestMatch && request.method === 'POST') {
+      if (!isAdmin) return json({ error: 'Not found.' }, 404);
       const hostId = decodeURIComponent(retestMatch[1] || url.searchParams.get('host') || '');
       if (!hostId || !HOSTS.some((host) => host.id === hostId)) {
         return json({ error: 'Unknown host.' }, 404);

@@ -8,3 +8,4 @@ dist/
 
 # Local studio engine (large third-party runtime assets; not needed for cloud songs)
 public/ai-music/
+.sonora-admin-secret.txt
