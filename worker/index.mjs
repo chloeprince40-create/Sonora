@@ -422,7 +422,7 @@ function detectLanguage(lyrics, style) {
 }
 
 const GENRE_RE = /\b(synth|electro|dream|neon|wave|rock|guitar|band|hip|rap|trap|drill|r&b|rnb|soul|country|folk|acoustic|jazz|lounge|cinematic|orchestral|film|lo-?fi|chill|pop|techno|house|ambient|worship|ballad|blues|metal|punk|funk|reggae|gospel|indie|edm)\b/i;
-const VOCAL_RE = /\b(vocal|voice|singer|choir|instrumental|duet|male|female|man|woman|boy|girl|he|she|his|her)\b/i;
+const VOCAL_RE = /(?<![\p{L}\p{N}_])(vocal|voice|singer|choir|instrumental|duet|male|female|man|woman|boy|girl|he|she|his|her|voz|voces|cantante|coro|dueto|hombre|mujer|chico|chica|voix|chanteur|chanteuse|choeur|duo|homme|femme|garçon|fille|voce|vocale|coro|strumentale|uomo|donna|ragazzo|ragazza|cantor|cantora|menino|menina|stimme|gesang|sänger|chor|vokal|mann|frau|junge|mädchen|вокал|голос|певец|певица|хор|инструментал|дуэт|мужской|женский|парень|девушка)(?![\p{L}\p{N}_])/iu;
 
 function enhanceStyle(style, instrumental, lyrics) {
   const base = String(style || '').replace(/\s+/g, ' ').trim();
