@@ -337,11 +337,9 @@ export function CreateForm({
             ))}
         </select>
         {modelNote && <p className="field__help">{modelNote}</p>}
-        {droppedModels.length > 0 && (
-          <p className="field__help">
-            Dropped: {droppedModels.map((item) => `${item.name} (${item.reason})`).join('; ')}
-          </p>
-        )}
+        <p className="field__help">
+          Some free servers were removed because they were unreliable or not free for commercial use.
+        </p>
       </div>
 
       {error && (
