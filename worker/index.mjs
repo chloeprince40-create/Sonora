@@ -35,17 +35,15 @@ const HOSTS = [
     timeoutMs: 40000,
     maxSeconds: 120,
     build(input) {
-      const voice = input.instrumental
-        ? 'no vocals, purely instrumental arrangement'
-        : 'clear expressive lead vocal singing every lyric';
-      const caption = `${input.instrumental ? 'instrumental, ' : ''}${input.prompt}, ${voice}, polished studio mix`.slice(0, 600);
+      const caption = String(input.prompt || '').slice(0, 600);
       const body = {
         caption,
         model: 'AceStep_1_5_XL_Turbo_INT8',
         duration: input.seconds,
-        bpm: extractBpm(input.prompt),
         format: 'mp3',
       };
+      const bpmMatch = String(input.prompt || '').match(/\b(\d{2,3})\s*bpm\b/i);
+      if (bpmMatch) body.bpm = Number(bpmMatch[1]);
       if (!input.instrumental) body.lyrics = input.lyrics;
       if (input.title) body.title = input.title;
       return body;
@@ -56,7 +54,7 @@ const HOSTS = [
     kind: 'osb',
     label: 'OpenSoundBox',
     base: 'https://opensoundbox.com',
-    timeoutMs: 90000,
+    timeoutMs: 120000,
     maxSeconds: 180,
     maxLyrics: 3000,
     vocalsOnly: true,
@@ -66,7 +64,7 @@ const HOSTS = [
     kind: 'osb',
     label: 'OpenSoundBox (RU)',
     base: 'https://opensoundbox.ru',
-    timeoutMs: 90000,
+    timeoutMs: 120000,
     maxSeconds: 180,
     maxLyrics: 3000,
     vocalsOnly: true,
@@ -76,7 +74,7 @@ const HOSTS = [
     kind: 'aisearch',
     label: 'AI Search Music',
     base: 'https://aisearch.ru',
-    timeoutMs: 150000,
+    timeoutMs: 180000,
     maxSeconds: 180,
   },
   {
@@ -87,7 +85,7 @@ const HOSTS = [
     call: '/gradio_api/call/generate',
     timeoutMs: 50000,
     build(input) {
-      const tags = `${input.instrumental ? 'instrumental, no vocals, ' : ''}${input.prompt}, clear expressive lead vocal singing every lyric, polished studio mix`.slice(0, 600);
+      const tags = String(input.prompt || '').slice(0, 600);
       return [tags, input.instrumental ? '' : input.lyrics, input.seconds, 30, 7, -1, '', 0.8];
     },
   },
@@ -99,7 +97,7 @@ const HOSTS = [
     call: '/gradio_api/call/generate_music',
     timeoutMs: 50000,
     build(input) {
-      const tags = `${input.instrumental ? 'instrumental, no vocals, ' : ''}${input.prompt}, clear expressive lead vocal, polished studio mix`.slice(0, 600);
+      const tags = String(input.prompt || '').slice(0, 600);
       return [tags, input.instrumental ? '' : input.lyrics, input.seconds, Math.floor(Math.random() * 1000000), 12];
     },
   },
@@ -111,7 +109,7 @@ const HOSTS = [
     call: '/gradio_api/call/generate',
     timeoutMs: 50000,
     build(input) {
-      const tags = `${input.instrumental ? 'instrumental, no vocals, ' : ''}${input.prompt}, clear expressive lead vocal singing every lyric, polished studio mix`.slice(0, 600);
+      const tags = String(input.prompt || '').slice(0, 600);
       return [
         tags,
         input.instrumental ? '' : input.lyrics,
@@ -137,7 +135,7 @@ const HOSTS = [
     call: '/gradio_api/call/generate',
     timeoutMs: 45000,
     build(input) {
-      const prompt = `${input.instrumental ? 'instrumental, no vocals, ' : 'clear expressive lead vocal, '}${input.prompt}, polished studio mix`.slice(0, 600);
+      const prompt = String(input.prompt || '').slice(0, 600);
       return [
         prompt,
         input.instrumental ? '' : input.lyrics,
@@ -175,7 +173,7 @@ const HOSTS = [
     timeoutMs: 180000,
     maxSeconds: 180,
     build(input) {
-      const prompt = `${input.instrumental ? 'instrumental, no vocals, ' : 'clear expressive lead vocal, '}${input.prompt}, polished studio mix`.slice(0, 600);
+      const prompt = String(input.prompt || '').slice(0, 600);
       return [prompt, input.instrumental ? '' : input.lyrics, input.seconds, 30, 7, -1];
     },
   },
@@ -184,6 +182,10 @@ const HF_ORDER = ['hf-kiku-v1', 'hf-kiku-15', 'ace-song-maker', 'hf-ace-v15-jam'
 const HOST_COOLDOWNS = new Map();
 const COOLDOWN_MS = 10 * 60 * 1000;
 const MANUAL_HOST_MAX_ATTEMPTS = 2;
+function manualHostMaxAttempts(host) {
+  // Slow hosts get one attempt to leave room for fallback; fast hosts get two.
+  return host && host.timeoutMs > 150000 ? 1 : MANUAL_HOST_MAX_ATTEMPTS;
+}
 
 const firstHfIndex = HOSTS.findIndex((host) => host.kind === 'hf');
 if (firstHfIndex >= 0) {
@@ -419,23 +421,23 @@ function detectLanguage(lyrics, style) {
   return 'en';
 }
 
+const GENRE_RE = /\b(synth|electro|dream|neon|wave|rock|guitar|band|hip|rap|trap|drill|r&b|rnb|soul|country|folk|acoustic|jazz|lounge|cinematic|orchestral|film|lo-?fi|chill|pop|techno|house|ambient|worship|ballad|blues|metal|punk|funk|reggae|gospel|indie|edm)\b/i;
+const VOCAL_RE = /(?<![\p{L}\p{N}_])(vocal|voice|singer|choir|instrumental|duet|male|female|man|woman|boy|girl|he|she|his|her|voz|voces|cantante|coro|dueto|hombre|mujer|chico|chica|voix|chanteur|chanteuse|choeur|duo|homme|femme|garçon|fille|voce|vocale|coro|strumentale|uomo|donna|ragazzo|ragazza|cantor|cantora|menino|menina|stimme|gesang|sänger|chor|vokal|mann|frau|junge|mädchen|вокал|голос|певец|певица|хор|инструментал|дуэт|мужской|женский|парень|девушка)(?![\p{L}\p{N}_])/iu;
+
 function enhanceStyle(style, instrumental, lyrics) {
-  const base = String(style || '').replace(/\s+/g, ' ').trim().slice(0, 400);
+  const base = String(style || '').replace(/\s+/g, ' ').trim();
   const lower = base.toLowerCase();
-  const additions = [];
-  if (/\b(synth|electro|dream|neon|wave)\b/.test(lower)) additions.push('polished synth production, shimmering pads, gated drums, wide stereo');
-  else if (/\b(rock|guitar|band)\b/.test(lower)) additions.push('tight drums, electric guitar, bass, live band feel, punchy mix');
-  else if (/\b(hip|rap|trap|drill)\b/.test(lower)) additions.push('heavy 808 bass, crisp hi-hats, rhythmic flow, punchy mix');
-  else if (/\b(r&b|rnb|soul)\b/.test(lower)) additions.push('warm bass, smooth keys, groove, lush harmonies');
-  else if (/\b(country|folk|acoustic)\b/.test(lower)) additions.push('acoustic guitar, warm bass, natural room, gentle drums');
-  else if (/\b(jazz|lounge)\b/.test(lower)) additions.push('upright bass, brushed drums, piano, warm room');
-  else if (/\b(cinematic|orchestral|film)\b/.test(lower)) additions.push('strings, cinematic drums, wide mix, epic build');
-  else if (/\b(lo-?fi|chill)\b/.test(lower)) additions.push('soft drums, warm chords, tape hiss, gentle groove');
-  else additions.push('polished studio production, balanced mix');
-  if (!/\b\d{2,3}\s*bpm\b/.test(lower)) additions.push('110 bpm');
-  if (!/mix|master|production/.test(lower)) additions.push('radio-ready mix');
-  const vocalDir = instrumental ? 'instrumental, no vocals' : `${voiceText(base)}, singing every lyric clearly, natural phrasing, harmonies on the chorus`;
-  return `${instrumental ? 'instrumental, no vocals, ' : ''}${base}, ${vocalDir}, ${additions.join(', ')}`.slice(0, 600);
+  const hasGenre = GENRE_RE.test(lower);
+  const hasVocal = VOCAL_RE.test(lower);
+  let helper = '';
+  if (instrumental && !/\binstrumental|no vocals\b/i.test(lower)) {
+    helper = 'instrumental, no vocals';
+  } else if (!instrumental && !hasVocal && !hasGenre) {
+    helper = voiceText(base);
+  }
+  const parts = [base];
+  if (helper) parts.push(helper);
+  return parts.filter(Boolean).join(', ').slice(0, 600);
 }
 
 function json(data, status = 200, headers = {}) {
@@ -885,7 +887,7 @@ async function aisearchSubmit(job, host, deadline) {
       throw new HostError('The free cloud studio is busy right now.', 'busy');
     }
 
-    const caption = `${input.instrumental ? 'instrumental, no vocals, ' : ''}${input.prompt}, ${voiceText(input.prompt)}`.slice(0, 500);
+    const caption = String(input.prompt || '').slice(0, 500);
     const payload = {
       caption,
       lyrics: input.instrumental ? '' : input.lyrics,
@@ -1257,7 +1259,7 @@ function nextEligibleHost(job) {
       continue;
     }
     // Manual picks retry a host a limited number of times before moving on.
-    if ((job.input.hostFilter || job.input.modelFilter) && job.triedHosts && (job.triedHosts[host.id] || 0) >= MANUAL_HOST_MAX_ATTEMPTS) {
+    if ((job.input.hostFilter || job.input.modelFilter) && job.triedHosts && (job.triedHosts[host.id] || 0) >= manualHostMaxAttempts(host)) {
       job.hostIndex += 1;
       continue;
     }
@@ -1340,12 +1342,10 @@ async function advanceJob(env, job) {
     if (states.length === 0) {
       // Start one host at a time. A second host starts only if the first
       // shows no progress after about 25 seconds (see polling branch).
+      // Manual picks: always scan from the first host so mirrors and retries
+      // are considered before we give up on the chosen model.
+      if (job.input.hostFilter || job.input.modelFilter) job.hostIndex = 0;
       let hosts = takeEligibleHosts(job, 1);
-      // Manual picks: retry the chosen model's hosts once before falling back.
-      if (hosts.length === 0 && (job.input.hostFilter || job.input.modelFilter) && job.hostIndex >= HOSTS.length) {
-        job.hostIndex = 0;
-        hosts = takeEligibleHosts(job, 1);
-      }
       if (hosts.length === 0 && (job.input.hostFilter || job.input.modelFilter)) {
         enableFallback(job);
         hosts = takeEligibleHosts(job, 1);
@@ -1494,7 +1494,14 @@ async function advanceJob(env, job) {
           job.lastError = { code: hostError.code, message: hostError.message };
           if (hostError.code === 'quota' || hostError.code === 'busy') HOST_COOLDOWNS.set(host.id, Date.now() + COOLDOWN_MS); if (hostError.code === 'quota' || hostError.code === 'busy') job.busySeen = true;
           recordHostFailure(host.id, hostError.code);
-          if ((job.input.hostFilter || job.input.modelFilter) && hostError.code !== 'storage') enableFallback(job);
+          if (job.triedHosts && hostError.code !== 'storage') job.triedHosts[host.id] = (job.triedHosts[host.id] || 0) + 1;
+          if ((job.input.hostFilter || job.input.modelFilter) && hostError.code !== 'storage') {
+            const savedIndex = job.hostIndex;
+            job.hostIndex = 0;
+            const next = nextEligibleHost(job);
+            job.hostIndex = savedIndex;
+            if (!next) enableFallback(job);
+          }
           if (job.status === 'failed') {
             completed = true;
             remainingStates.length = 0;
@@ -1571,7 +1578,14 @@ async function advanceJob(env, job) {
     setHostStates(job, remainingStates);
     changed = true;
     if (remainingStates.length === 0) {
-      if (job.input.hostFilter || job.input.modelFilter) enableFallback(job);
+      // Fall back to Auto only when no host/retry remains for the manual pick.
+      if (job.input.hostFilter || job.input.modelFilter) {
+        const savedIndex = job.hostIndex;
+        job.hostIndex = 0;
+        const next = nextEligibleHost(job);
+        job.hostIndex = savedIndex;
+        if (!next) enableFallback(job);
+      }
       if (Date.now() - invocationStart > 22000) break;
       continue;
     }

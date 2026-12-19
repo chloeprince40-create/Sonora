@@ -178,18 +178,44 @@ export default function App() {
     }
 
     // Post-process in the browser: trim silence, normalise loudness, limit.
+    // Local songs are rendered as WAV; cloud songs keep their original format
+    // (usually MP3) so the saved file matches what the studio returned.
     void (async () => {
       try {
         const url = song.downloadUrl || song.audioUrl;
         if (!url) return;
-        const blob = await processAudioUrl(url);
+        let blob: Blob;
+        let nextFileName = song.fileName;
+        if (song.provider === 'local') {
+          blob = await processAudioUrl(url);
+          nextFileName = `${song.title.replace(/[^a-z0-9]+/gi, '-').toLowerCase() || 'sonora-song'}.wav`;
+        } else {
+          const response = await fetch(url, { cache: 'no-store' });
+          if (!response.ok) throw new Error('audio fetch failed');
+          blob = await response.blob();
+          const type = (blob.type || '').toLowerCase();
+          let ext = 'mp3';
+          if (type.includes('wav')) ext = 'wav';
+          else if (type.includes('mpeg') || type.includes('mp3')) ext = 'mp3';
+          else if (song.fileName && /\.(wav|mp3)$/i.test(song.fileName)) {
+            ext = song.fileName.toLowerCase().endsWith('.wav') ? 'wav' : 'mp3';
+          }
+          if (!nextFileName || !/\.(wav|mp3)$/i.test(nextFileName)) {
+            nextFileName = `${(song.title || 'sonora-song').replace(/[^a-z0-9]+/gi, '-').toLowerCase() || 'sonora-song'}.${ext}`;
+          } else {
+            // keep the API's own fileName (with its extension) when present
+            nextFileName = song.fileName;
+          }
+        }
         if (!mountedRef.current) return;
         await putLocalAudio(song.id, blob);
         if (!mountedRef.current) return;
         const objectUrl = URL.createObjectURL(blob);
         setSongs((previous) =>
           previous.map((item) =>
-            item.id === song.id ? { ...item, audioUrl: objectUrl, downloadUrl: objectUrl, fileName: `${item.title.replace(/[^a-z0-9]+/gi, '-').toLowerCase() || 'sonora-song'}.wav` } : item,
+            item.id === song.id
+              ? { ...item, audioUrl: objectUrl, downloadUrl: objectUrl, fileName: nextFileName || item.fileName }
+              : item,
           ),
         );
       } catch (error) {
